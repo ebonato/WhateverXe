@@ -55,6 +55,7 @@ const OSSymbol *handleSleepWake {nullptr};
 // [21] entrada da linha 14, [22] GPI_IE devolvido, [23] vezes que o IE foi ligado
 uint32_t rec[24] {0x6B57};
 bool tpWake {true};
+bool keyboardWake {true};
 IOMemoryMap *gpioMap {nullptr};
 volatile uint32_t *gpioIE {nullptr}, *gpioIS {nullptr};
 uint32_t savedIE {0};
@@ -151,7 +152,7 @@ void trackpadDisarm() {
 IOReturn wrapSleepPlatform(void *pe) {
     rec[1]++;
     findApic();
-    keyboardOn();
+    if (keyboardWake) keyboardOn();
     trackpadArm();
     return orgSleepPlatform(pe);
 }
@@ -161,7 +162,7 @@ void wrapPicSleepWake(void *pe, uint32_t mode) {
     orgPicSleepWake(pe, mode);
     if (mode < 8) rec[3] |= 1u << mode;
     if (mode == 1 && apic && handleSleepWake) {
-        rec[9] = apic->callPlatformFunction(handleSleepWake, false, reinterpret_cast<void *>(2), reinterpret_cast<void *>(1),
+        if (keyboardWake) rec[9] = apic->callPlatformFunction(handleSleepWake, false, reinterpret_cast<void *>(2), reinterpret_cast<void *>(1),
                                             nullptr, nullptr);
         auto base = reinterpret_cast<uint8_t *>(apic);
         rec[11] = *reinterpret_cast<uint32_t *>(base + 0xc8);
@@ -196,6 +197,7 @@ void processAcpi(void *, KernelPatcher &patcher, size_t index, mach_vm_address_t
 void g15KbdWakeInit() {
     if (checkKernelArgument("-wex-g15-vbt-only") || checkKernelArgument("-wex-g15-sleep-off") ||
         checkKernelArgument("-wex-g15-kbdwake-off")) return;
+    keyboardWake = !checkKernelArgument("-wex-g15-ps2wake-off");
     tpWake = !checkKernelArgument("-wex-g15-tpwake-off");
     lilu.onKextLoadForce(&acpiPlatform, 1, processAcpi, nullptr);
 }

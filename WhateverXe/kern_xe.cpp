@@ -507,6 +507,11 @@ uint32_t tglCPSCounts[17] {}; // attempts, failures, GGTT, pointer, RCS, samples
 // with the VBT-only preset so a stalled boot can still leave a progress log.
 struct G15Options {
  bool vbtOnly, modesetOff, cdclkOff, pwmOff, powerOff, sleepOff, queuesOff, disableCCS;
+ bool lightUpOff, pwmEnableOff, brightnessOff, pwmScaleOff;
+ bool panelPowerOff, muxOff;
+ bool wakeDcOff, dbufOff, psrOff, dmcOff, psrDcOff, vblankOff;
+ bool csbOff, ccsBanOff;
+ bool wakeModeOff, staleOff, sleepDropOff;
 };
 static G15Options g15ReadOptions() {
  G15Options options {};
@@ -517,6 +522,23 @@ static G15Options g15ReadOptions() {
  options.powerOff=options.vbtOnly || checkKernelArgument("-wex-g15-power-off");
  options.sleepOff=options.vbtOnly || checkKernelArgument("-wex-g15-sleep-off");
  options.queuesOff=options.vbtOnly || checkKernelArgument("-wex-g15-queues-off");
+ options.lightUpOff=options.pwmOff || checkKernelArgument("-wex-g15-lightup-off");
+ options.pwmEnableOff=options.pwmOff || checkKernelArgument("-wex-g15-pwm-enable-off");
+ options.brightnessOff=options.pwmOff || checkKernelArgument("-wex-g15-backlight-off");
+ options.pwmScaleOff=options.pwmOff || checkKernelArgument("-wex-g15-pwm-scale-off");
+ options.panelPowerOff=options.modesetOff || checkKernelArgument("-wex-g15-panel-power-off");
+ options.muxOff=options.modesetOff || checkKernelArgument("-wex-g15-mux-off");
+ options.wakeDcOff=options.powerOff || checkKernelArgument("-wex-g15-wake-dc-off");
+ options.dbufOff=options.powerOff || checkKernelArgument("-wex-g15-dbuf-off");
+ options.psrOff=options.powerOff || checkKernelArgument("-wex-g15-psr-off");
+ options.dmcOff=options.powerOff || checkKernelArgument("-wex-g15-dmc-off");
+ options.psrDcOff=options.powerOff || checkKernelArgument("-wex-g15-psr-dc-off");
+ options.vblankOff=options.powerOff || checkKernelArgument("-wex-g15-psr-vblank-off");
+ options.csbOff=options.queuesOff || checkKernelArgument("-wex-g15-csb-off");
+ options.ccsBanOff=options.queuesOff || checkKernelArgument("-wex-g15-ccs-ban-off");
+ options.wakeModeOff=options.sleepOff || checkKernelArgument("-wex-g15-wake-mode-off");
+ options.staleOff=options.sleepOff || checkKernelArgument("-wex-g15-wake-stale-off");
+ options.sleepDropOff=options.sleepOff || checkKernelArgument("-wex-g15-sleep-drop-off");
  options.disableCCS=checkKernelArgument("-wex-g15-noccs");
  return options;
 }
@@ -4041,7 +4063,7 @@ __attribute__((noinline)) static void g15PsrBoot(KernelPatcher &patcher,size_t i
  }
  g15FbBase=address;
  KernelPatcher::RouteRequest vbl("__ZN31AppleIntelFramebufferController15hwWaitForVBlankEP21AppleIntelFramebufferj",g15WaitVbl,g15OrgWaitVbl);
- if(patcher.routeMultiple(index,&vbl,1,address,size))hooks|=4;
+ if(!g15Options.vblankOff && patcher.routeMultiple(index,&vbl,1,address,size))hooks|=4;
  patcher.clearError();
  g15DcHooks=hooks;
  sysctl_register_oid(&sysctl__debug_g15vbl);
@@ -4131,7 +4153,7 @@ static void g15PsrArmLocked() {
  g15PsrW(0x60800,v);
  g15PsrOn=1;g15PsrArms++;
  // (12/11) So com o DMC do ADL-S carregado (debug.g15dmc=1): com o da Apple o pipe perde o estado ao sair do DC5 (panic).
- if((mode&4) && g15DcBase && g15DcSpin && g15DcCall && g15DcHooks==3 && !g15DcBad && g15DcRd(0x80000)==g15AdlsDmc[0]) { // DC por software
+ if(!g15Options.psrDcOff && (mode&4) && g15DcBase && g15DcSpin && g15DcCall && g15DcHooks==3 && !g15DcBad && g15DcRd(0x80000)==g15AdlsDmc[0]) { // DC por software
   g15DcState=(mode&32)?1:2;g15DcLast=mach_absolute_time();g15DcArmed=1;g15DcSchedule(300);
  }
  if(gen!=g15PsrGen){g15PsrFail=6;g15PsrSourceOff(7);}
@@ -4276,7 +4298,7 @@ static void g15PsrInit(uint32_t mode) {
  if(!lock || !g15PsrCall)return;
  g15DcSpin=IOSimpleLockAlloc();g15DcCall=thread_call_allocate(g15DcTimer,nullptr);
  g15PsrMode=mode;g15PsrLock=lock;
- sysctl_register_oid(&sysctl__debug_g15dmc);
+ if(!g15Options.dmcOff)sysctl_register_oid(&sysctl__debug_g15dmc);
  sysctl_register_oid(&sysctl__debug_g15psr);sysctl_register_oid(&sysctl__debug_g15psr_info);
  sysctl_register_oid(&sysctl__debug_g15psr_sink);sysctl_register_oid(&sysctl__debug_g15reg);sysctl_register_oid(&sysctl__debug_g15dpcd);
  SYSLOG("igfx","G15PSR pronto modo=0x%x",mode);
@@ -15198,8 +15220,8 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
      adlsPanelPowerFn=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN31AppleIntelFramebufferController15hwSetPanelPowerEj",address,size);
      adlsDC6On=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN31AppleIntelFramebufferController11enableHWDC6Ev",address,size);
      adlsDC6Off=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN31AppleIntelFramebufferController12disableHWDC6Ev",address,size);
-     if(!g15Options.powerOff && !g15Options.modesetOff)g15PsrBoot(patcher,index,address,size,orgTGLFastRegisterWrite!=0); // G15 PSR: so com o boot-arg wexg15psr
-     if(!g15Options.modesetOff)g15MuxBoot(patcher,index,address,size); // G15 mux PS8461E: sysctl debug.g15edp_recover (recoverDPLink da Apple)
+     if(!g15Options.psrOff && !g15Options.modesetOff)g15PsrBoot(patcher,index,address,size,orgTGLFastRegisterWrite!=0); // G15 PSR: so com o boot-arg wexg15psr
+     if(!g15Options.muxOff)g15MuxBoot(patcher,index,address,size); // G15 mux PS8461E: sysctl debug.g15edp_recover (recoverDPLink da Apple)
      if(!g15Options.vbtOnly)g15PcBoot(patcher,index,address,size,orgTGLRegisterWrite); // G15 #131 passo 1: par do doador antes de cada flip
      if(!g15Options.vbtOnly)g15XtBoot(); // G15 #131 (22/11): console regravado no layout X na tomada do painel
      patcher.clearError();
@@ -15725,7 +15747,7 @@ uint32_t XE::adlsLightUpPanel(void *controller,void *fb,void *path,const void *t
   lrec[2]=s->adlsPanelPWM.period;
  } else {
   void *access,*power;
-  if(!g15NativePWM(s->xeProfile) || !adlsPanelPWMTarget(controller,access,power))return kIOReturnNotReady;
+  if(g15Options.lightUpOff || !g15NativePWM(s->xeProfile) || !adlsPanelPWMTarget(controller,access,power))return kIOReturnNotReady;
   auto &f=s->tglTCNativeFunctions;
   f.getPG(power,1);
   const auto period=FunctionCast(wrapTGLRegisterRead,s->orgTGLRegisterRead)(access,0xC8254);
@@ -15775,7 +15797,7 @@ uint32_t XE::wrapADLSPanelBacklight(void *controller,uint32_t brightness) {
  const bool target=captured && adlsPanelPWMTarget(controller,access,power);rec[4]=target;
  const bool dutyOK=target && s->adlsPanelPWM.duty(brightness,duty);rec[5]=dutyOK;rec[6]=duty;rec[7]=s->adlsPanelPWM.period;
  if(!dutyOK) {
-  if(brightness>65535 || !g15NativePWM(s->xeProfile) || !adlsPanelPWMTarget(controller,access,power))return kIOReturnNotReady;
+  if(brightness>65535 || g15Options.brightnessOff || !g15NativePWM(s->xeProfile) || !adlsPanelPWMTarget(controller,access,power))return kIOReturnNotReady;
   rec[0]=4;g15BlNative=true;  // 4 = caminho nativo da Apple com o filtro do brilho
   IORegistryEntry::getRegistryRoot()->setProperty("G15ADLSBacklight",rec,sizeof(rec));
   g15BlReq=brightness;g15BlReqActive=true;
@@ -15789,7 +15811,7 @@ uint32_t XE::wrapADLSPanelBacklight(void *controller,uint32_t brightness) {
  const auto wells=FunctionCast(wrapTGLRegisterRead,s->orgTGLRegisterRead)(access,0x45404);
  const auto fuse=FunctionCast(wrapTGLRegisterRead,s->orgTGLRegisterRead)(access,0x42000);
  const bool ready=wells!=~0U && fuse!=~0U && (wells&1) && (fuse&0x01000000);
- if(!ready && g15NativePWM(s->xeProfile) && s->adlsWiring.panel) {
+ if(!ready && !g15Options.brightnessOff && g15NativePWM(s->xeProfile) && s->adlsWiring.panel) {
   // G15 (09/11 noite): depois de um modeset completo a captura do PWM passa (o fusivel 0x42000 le 0x8F000000 nessa
   // hora), mas nos pedidos seguintes ele volta a 0x8C000000 (bit 24 zerado) e este caminho recusava TODO pedido
   // (rec[0]=3, NotReady): o brilho parava de mudar. Sem o fusivel, vai para o caminho nativo com o filtro, como antes.
@@ -15823,7 +15845,7 @@ void XE::wrapADLSPanelPWMEnable(void *access) {
    // G15 (08/11): a captura do PWM falha sempre no G15 (fusivel 0x42000 bit 24) e aqui saia sem escrever nada. No boot o
    // GOP deixa o PWM ligado, mas no despertar do repouso o 0xC8250 volta zerado (teste 7: PP_STATUS ligado, DDI/pipe/
    // plano ativos, 0xC8250=0): tela sem luz de fundo. Faz a escrita que a Apple faria, com a polaridade da VBT.
-   if(!g15NativePWM(s->xeProfile))return;
+   if(g15Options.pwmEnableOff || !g15NativePWM(s->xeProfile))return;
    static uint32_t g15Enable=0;g15Enable++;
    if(s->firmwarePorts.panel.activeLowPWM)value|=1U<<29;
    wrapTGLRegisterWrite(access,0xC8250,value);
@@ -17214,7 +17236,8 @@ static uint64_t g15WrapWillSleep(void *acc) {
  // Marca so depois do original: ele ainda espera a GPU ficar ociosa (eventos de conclusao precisam passar).
  const auto r=reinterpret_cast<uint64_t (*)(void *)>(g15OrgWillSleep)(acc);
  g15SaveActive();
- g15GpuAsleep=0xFFFFFFFF;return r;
+ if(!g15Options.sleepDropOff)g15GpuAsleep=0xFFFFFFFF;
+ return r;
 }
 // G15 (08/11): registradores de cada motor (base = ponteiro do CSB - 0x3A0) em 3 momentos: 0 = cada tglCSBInitialize
 // antes do repouso (boot), 1 = no tglCSBInitialize do despertar, 2 = agora (refeito a cada publicacao). Registro
@@ -17435,7 +17458,7 @@ void XE::wrapTGLCSBWake(void *streamer) {
   IORegistryEntry::getRegistryRoot()->setProperty("G15ActiveIdx",g15ActiveIdx,sizeof(g15ActiveIdx));
   auto reg=reinterpret_cast<volatile uint32_t *>(io.bar+io.modeReg);
   const uint32_t before=*reg;
-  if(before!=~0U && !(before&8)){*reg=0x00080008;(void)*reg;}
+  if(!g15Options.wakeModeOff && before!=~0U && !(before&8)){*reg=0x00080008;(void)*reg;}
   rec[1]=io.engine;rec[2]=before;rec[3]=*reg;
   rec[4]=*reinterpret_cast<volatile uint32_t *>(io.bar+io.pointerReg);
   static uint32_t last[6][4];if(io.engine<6){last[io.engine][0]=calls;last[io.engine][1]=before;last[io.engine][2]=rec[3];last[io.engine][3]=rec[4];}
@@ -17858,7 +17881,7 @@ static void g15CcsUnblockBanned(void *streamer) {
  if(freed)g15KickAll();
 }
 void XE::wrapTGLCSBReset(void *streamer) {
- if(!g15Options.queuesOff)g15CcsBanFromReset(streamer);
+ if(!g15Options.ccsBanOff)g15CcsBanFromReset(streamer);
  g15LogResetState(streamer);g15LogHist("reset",g15ResetLogN);if(g15ResetLogN<=24)g15LogFlush();
  tglCSBInitialize(streamer);
  FunctionCast(wrapTGLCSBReset,callbackXE->orgTGLCSBReset)(streamer);
@@ -18016,7 +18039,7 @@ void XE::wrapTGLCSBProcess(void *streamer,uint32_t flags) {
   *reinterpret_cast<uint32_t *>(io.streamer+0x1C04)!=engine.state.head)
   PANIC("igfx","CSB12 native/software head mismatch e=%u",io.engine);
  auto consume=[&](const TGLCSB::Sample &sample) {
-  const bool sameElementCompletion=!g15Options.queuesOff;
+  const bool sameElementCompletion=!g15Options.csbOff;
   const auto event=TGLCSB::classify(sample.raw,sameElementCompletion);
   const auto entry=TGLCSB::legacyEntry(event,sameElementCompletion);
   engine.lastRaw=sample.raw;engine.retries+=sample.retries;
@@ -18053,7 +18076,7 @@ void XE::wrapTGLCSBProcess(void *streamer,uint32_t flags) {
   // ativa (EL-null) ou com outro contexto (ID-mismatch) e o validador nativo dava panic. Pre-valida como o
   // ContextStatusBufferValidate da Apple (lista em streamer+0x30+ativo*16; item->contexto+0x7C == id do evento) e,
   // nessa janela, descarta o evento velho (contador g15CSBStale) em vez de derrubar o sistema.
-  if (g15WillSleepN && g15Since(g15ResetWakeT)<30000000ULL) {
+  if (!g15Options.staleOff && g15WillSleepN && g15Since(g15ResetWakeT)<30000000ULL) {
    const auto active=*reinterpret_cast<uint32_t *>(io.streamer+0x50);
    const uint32_t want=(entry.identity>>5)&0x7FF;
    // id do contexto do 1o item da lista l (UINT32_MAX = sem item/contexto)
@@ -22220,7 +22243,7 @@ uint32_t XE::wrapADLSSetMode(void *controller,void *fb,void *path,const void *ti
         rec[0]++;rec[20]++;rec[21]=static_cast<uint32_t>(g15WillSleepN);rec[1]=0;
         for(unsigned k=0;k<8;++k)rec[2+k]=wrapTGLRegisterRead(access,regs[k]);
         const uint32_t st=rec[8];
-        if(callbackXE->adlsPanelPowerFn && st!=~0U && !(st&0x80000000U)) {
+        if(!g15Options.panelPowerOff && callbackXE->adlsPanelPowerFn && st!=~0U && !(st&0x80000000U)) {
             rec[1]|=1;reinterpret_cast<uint32_t (*)(void *,uint32_t)>(callbackXE->adlsPanelPowerFn)(controller,1);
         }
         // (10/11) Tela apagada por inatividade e acesa sem repouso (FB0 Doze -> Wake): G15ADLSSetModeFail mostrou o PLL do
@@ -22234,7 +22257,7 @@ uint32_t XE::wrapADLSSetMode(void *controller,void *fb,void *path,const void *ti
         const uint32_t cdpll=wrapTGLRegisterRead(access,0x46070);
         if(!g15Options.powerOff && !wakeFixOff && cdpll!=~0U && !(cdpll&0x80000000U)) {
             const uint32_t dc=wrapTGLRegisterRead(access,0x45504);
-            if(dc!=~0U && (dc&3)) {rec[1]|=4;wrapTGLRegisterWrite(access,0x45504,dc&~3U);IODelay(100);}
+            if(!g15Options.wakeDcOff && dc!=~0U && (dc&3)) {rec[1]|=4;wrapTGLRegisterWrite(access,0x45504,dc&~3U);IODelay(100);}
             const uint32_t ref=wrapTGLRegisterRead(access,0x51004)>>29;
             static const uint64_t pll[]={19200000ULL*68,24000000ULL*54,38400000ULL*34};
             if(!g15Options.cdclkOff && ref<3 && callbackXE->adlsSetCDClock) {
@@ -22242,6 +22265,7 @@ uint32_t XE::wrapADLSSetMode(void *controller,void *fb,void *path,const void *ti
             }
             static const uint32_t dbuf[]={0x45008,0x44FE8};
             for(auto d:dbuf) {
+                if(g15Options.dbufOff)break;
                 const uint32_t v=wrapTGLRegisterRead(access,d);
                 if(v==~0U || (v&0x40000000U))continue;
                 rec[1]|=16;wrapTGLRegisterWrite(access,d,v|0x80000000U);
@@ -22595,7 +22619,7 @@ void XE::wrapTGLRegisterWrite(void *access, unsigned long reg, uint32_t value) {
 		(reg == 0xC7204 && !(value & 1)) || reg == 0x46000 || reg == 0x46070)) g15PsrSourceOff(4);
 	if (reg == 0x70030 && g15PsrPm) value |= 0x00100000U;
 	if (reg == 0x45444 && g15PsrOn && g15PsrAuxHeld) value |= 2U;
-	if (callbackXE->adlsDisplaySelected && g15BlNative && !g15BlBypass && (reg == 0xC8254 || reg == 0xC8258) &&
+	if (callbackXE->adlsDisplaySelected && g15BlNative && !g15Options.pwmScaleOff && !g15BlBypass && (reg == 0xC8254 || reg == 0xC8258) &&
 		callbackXE->orgTGLRegisterRead) {
 		static uint32_t blmax = 0, blmin = 0;
 		if (!blmax) {

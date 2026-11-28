@@ -125,6 +125,33 @@ int main() {
   for(unsigned i=0;i<6;++i)assert(groups[i]==bool(mask&(64U|(1U<<i))));
   assert(options.vbtOnly==bool(mask&64U) && options.disableCCS==bool(mask&128U));
  }
+ struct Leaf {const char *name; bool G15Options::*field; const char *group;};
+ const Leaf leaves[]={
+   {"-wex-g15-lightup-off",&G15Options::lightUpOff,"-wex-g15-pwm-off"},
+   {"-wex-g15-pwm-enable-off",&G15Options::pwmEnableOff,"-wex-g15-pwm-off"},
+   {"-wex-g15-backlight-off",&G15Options::brightnessOff,"-wex-g15-pwm-off"},
+   {"-wex-g15-pwm-scale-off",&G15Options::pwmScaleOff,"-wex-g15-pwm-off"},
+   {"-wex-g15-panel-power-off",&G15Options::panelPowerOff,"-wex-g15-modeset-off"},
+   {"-wex-g15-mux-off",&G15Options::muxOff,"-wex-g15-modeset-off"},
+   {"-wex-g15-wake-dc-off",&G15Options::wakeDcOff,"-wex-g15-power-off"},
+   {"-wex-g15-dbuf-off",&G15Options::dbufOff,"-wex-g15-power-off"},
+   {"-wex-g15-psr-off",&G15Options::psrOff,"-wex-g15-power-off"},
+   {"-wex-g15-dmc-off",&G15Options::dmcOff,"-wex-g15-power-off"},
+   {"-wex-g15-psr-dc-off",&G15Options::psrDcOff,"-wex-g15-power-off"},
+   {"-wex-g15-psr-vblank-off",&G15Options::vblankOff,"-wex-g15-power-off"},
+   {"-wex-g15-csb-off",&G15Options::csbOff,"-wex-g15-queues-off"},
+   {"-wex-g15-ccs-ban-off",&G15Options::ccsBanOff,"-wex-g15-queues-off"},
+   {"-wex-g15-wake-mode-off",&G15Options::wakeModeOff,"-wex-g15-sleep-off"},
+   {"-wex-g15-wake-stale-off",&G15Options::staleOff,"-wex-g15-sleep-off"},
+   {"-wex-g15-sleep-drop-off",&G15Options::sleepDropOff,"-wex-g15-sleep-off"},
+ };
+ for(const auto &selected:leaves) {
+  args={selected.name};
+  auto individual=g15ReadOptions();
+  for(const auto &other:leaves)assert((individual.*other.field)==(&other==&selected));
+  args={selected.group};assert(g15ReadOptions().*selected.field);
+  args={"-wex-g15-vbt-only"};assert(g15ReadOptions().*selected.field);
+ }
  // Every implemented ADL-N/Twin ID enables the qualified normal path without args.
  XE xe;
  for(uint32_t pci:{0x46D08086U,0x46D18086U,0x46D28086U,0x46D38086U,0x46D48086U}) {
