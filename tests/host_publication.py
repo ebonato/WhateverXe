@@ -32,6 +32,8 @@ size_t hostFunctionExtent(uintptr_t,uintptr_t,size_t){return 0;}
 using mach_vm_address_t=uintptr_t;
 void clock_get_uptime(uint64_t *value){*value=0;}
 struct IORegistryEntry {static IORegistryEntry *getRegistryRoot(){static IORegistryEntry r;return &r;}void setProperty(const char*,bool){}void setProperty(const char*,const void*,size_t){}};
+unsigned keyboardWakeRegistrations=0;
+void g15KbdWakeInit(){++keyboardWakeRegistrations;}
 std::vector<int> events;bool publish=true,published=false;uint32_t identity=0x9a498086;uint8_t revision=0;
 struct Object {virtual ~Object()=default;};
 struct OSData:Object {uint32_t value=0;void *getBytesNoCopy(){return &value;}size_t getLength(){return 4;}};
@@ -152,7 +154,8 @@ int main(){KernelPatcher patcher;IOPCIDevice gpu,mei;
 for(bool available:{false,true}) {
  XeHost host;events.clear();publish=available;published=false;
  DeviceInfo::value.videoBuiltin=&gpu;DeviceInfo::value.managementEngine=&mei;
- gpu.name="GFX0";mei.name="HECI";modelWrites=0;lilu.kernelCallbacks.clear();host.init();
+ gpu.name="GFX0";mei.name="HECI";modelWrites=0;lilu.kernelCallbacks.clear();
+ const auto before=keyboardWakeRegistrations;host.init();assert(keyboardWakeRegistrations==before+1);
  for(auto callback:lilu.kernelCallbacks)callback.first(callback.second,patcher);
  assert(!host.kernelProcessed && !host.active);
  assert(gpu.name==std::string("GFX0") && mei.name==std::string("HECI") && !modelWrites);

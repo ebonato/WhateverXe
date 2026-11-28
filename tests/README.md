@@ -34,6 +34,8 @@ The physical takeover and subsequent scanout require a separate hardware run.
 
 ## Maintaining test contracts
 
+The G15 integration exercises the captured same-submission CSB completion, its legacy element-switch flags, and rejection of a reserved detail in the same queue sequence. The ADL-S PWM fixture also exercises native delegation on the physical A78B revision 4 with a qualified panel but missing capture witness. Invalid ownership and unavailable hardware periods still reject light-up. The Display13 fixture treats any call to the ADL-S panel path as a test failure.
+
 `tgl_recovery` runs the production wrapper and helper against ABI-matched
 reset, scheduler, event-machine, submit and wait callees. The exact TGL donor's
 successful non-render branch provides the increment/submit/one-second wait

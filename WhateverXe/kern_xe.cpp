@@ -15685,29 +15685,31 @@ bool XE::adlsCapturePanelPWM(void *controller) {
  }
  f.putPG(power,1);return s->adlsPanelPWM.valid();
 }
-uint32_t XE::wrapADLSLightUpEDP(void *controller,void *fb,void *path,const void *timing) {
+static bool g15NativePWM(const XELP::Profile &profile) {
+ return profile.identity==0xA78B8086 && profile.revision==4 && !profile.overridden();
+}
+uint32_t XE::adlsLightUpPanel(void *controller,void *fb,void *path,const void *timing) {
  auto s=callbackXE;
- if(s->display13FramebufferRequested && s->adlnOutputWiring.panel && !display13PanelCapture(controller))return kIOReturnNotReady;
  // G15 (08/11): no G15 a captura do PWM falha sempre (fusivel 0x42000 = 0x8C000000, bit 24 zerado) e o LightUpEDP
  // devolvia kIOReturnNotReady: no boot isso nao aparece (o GOP deixa o painel aceso e so ha modeset parcial), mas no
  // despertar do repouso o modeset completo chama o LightUpEDP e falhava com 0xe00002d8 (tela preta). Agora, sem a
  // captura, o painel acende pelo caminho nativo da Apple com o periodo do PWM lido do hardware (0xC8254), como o brilho.
  // Registro: G15ADLSLightUp = {chamadas, captura ok, periodo usado, resultado, 12 registradores (ver abaixo), 0xE60, 0x6A15}.
  static uint32_t lightCalls=0;uint32_t lrec[18]={++lightCalls,0,0,0,0};
- if(s->adlsDisplaySelected && s->adlsWiring.panel) {
-  if(adlsCapturePanelPWM(controller)) {
-   lrec[1]=1;lrec[2]=s->adlsPanelPWM.period;
-   *reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(controller)+0xE60)=s->adlsPanelPWM.period;
-  } else {
-   void *access,*power;
-   if(adlsPanelPWMTarget(controller,access,power)) {
-    auto &f=s->tglTCNativeFunctions;f.getPG(power,1);
-    const auto period=FunctionCast(wrapTGLRegisterRead,s->orgTGLRegisterRead)(access,0xC8254);
-    f.putPG(power,1);
-    if(period && period!=~0U) {lrec[2]=period;*reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(controller)+0xE60)=period;}
-   }
-  }
+ if(adlsCapturePanelPWM(controller)) {
+  lrec[1]=1;
+  lrec[2]=s->adlsPanelPWM.period;
+ } else {
+  void *access,*power;
+  if(!g15NativePWM(s->xeProfile) || !adlsPanelPWMTarget(controller,access,power))return kIOReturnNotReady;
+  auto &f=s->tglTCNativeFunctions;
+  f.getPG(power,1);
+  const auto period=FunctionCast(wrapTGLRegisterRead,s->orgTGLRegisterRead)(access,0xC8254);
+  f.putPG(power,1);
+  if(!period || period==~0U)return kIOReturnNotReady;
+  lrec[2]=period;
  }
+ *reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(controller)+0xE60)=lrec[2];
  const auto result=FunctionCast(wrapADLSLightUpEDP,s->orgADLSLightUpEDP)(controller,fb,path,timing);
  lrec[3]=result;
  {
@@ -15724,6 +15726,13 @@ uint32_t XE::wrapADLSLightUpEDP(void *controller,void *fb,void *path,const void 
   }
   IORegistryEntry::getRegistryRoot()->setProperty("G15ADLSLightUp",lrec,sizeof(lrec));
  }
+ return result;
+}
+uint32_t XE::wrapADLSLightUpEDP(void *controller,void *fb,void *path,const void *timing) {
+ auto s=callbackXE;
+ if(s->display13FramebufferRequested && s->adlnOutputWiring.panel && !display13PanelCapture(controller))return kIOReturnNotReady;
+ const auto result=s->adlsDisplaySelected && s->adlsWiring.panel ?
+  adlsLightUpPanel(controller,fb,path,timing) : FunctionCast(wrapADLSLightUpEDP,s->orgADLSLightUpEDP)(controller,fb,path,timing);
  if(s->display13FramebufferRequested && !display13PanelHealthy())return kIOReturnNotReady;
  return result;
 }
@@ -15742,6 +15751,7 @@ uint32_t XE::wrapADLSPanelBacklight(void *controller,uint32_t brightness) {
  const bool target=captured && adlsPanelPWMTarget(controller,access,power);rec[4]=target;
  const bool dutyOK=target && s->adlsPanelPWM.duty(brightness,duty);rec[5]=dutyOK;rec[6]=duty;rec[7]=s->adlsPanelPWM.period;
  if(!dutyOK) {
+  if(brightness>65535 || !g15NativePWM(s->xeProfile) || !adlsPanelPWMTarget(controller,access,power))return kIOReturnNotReady;
   rec[0]=4;g15BlNative=true;  // 4 = caminho nativo da Apple com o filtro do brilho
   IORegistryEntry::getRegistryRoot()->setProperty("G15ADLSBacklight",rec,sizeof(rec));
   g15BlReq=brightness;g15BlReqActive=true;
@@ -15755,7 +15765,7 @@ uint32_t XE::wrapADLSPanelBacklight(void *controller,uint32_t brightness) {
  const auto wells=FunctionCast(wrapTGLRegisterRead,s->orgTGLRegisterRead)(access,0x45404);
  const auto fuse=FunctionCast(wrapTGLRegisterRead,s->orgTGLRegisterRead)(access,0x42000);
  const bool ready=wells!=~0U && fuse!=~0U && (wells&1) && (fuse&0x01000000);
- if(!ready && s->adlsWiring.panel) {
+ if(!ready && g15NativePWM(s->xeProfile) && s->adlsWiring.panel) {
   // G15 (09/11 noite): depois de um modeset completo a captura do PWM passa (o fusivel 0x42000 le 0x8F000000 nessa
   // hora), mas nos pedidos seguintes ele volta a 0x8C000000 (bit 24 zerado) e este caminho recusava TODO pedido
   // (rec[0]=3, NotReady): o brilho parava de mudar. Sem o fusivel, vai para o caminho nativo com o filtro, como antes.

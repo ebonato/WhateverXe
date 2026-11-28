@@ -129,6 +129,7 @@ private:
  mach_vm_address_t orgADLSLightUpEDP {},orgADLSPanelBacklight {};
  static bool adlsPanelPWMTarget(void *controller,void *&access,void *&power);
  static bool adlsCapturePanelPWM(void *controller);
+ static uint32_t adlsLightUpPanel(void *controller,void *fb,void *path,const void *timing);
  static uint32_t wrapADLSLightUpEDP(void *controller,void *fb,void *path,const void *timing);
  static uint32_t wrapADLSPanelBacklight(void *controller,uint32_t brightness);
  static void wrapADLSPanelPWMEnable(void *access);

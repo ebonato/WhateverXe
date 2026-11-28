@@ -67,7 +67,7 @@ struct XE {
  bool display13FramebufferRequested=true,display13PanelPowerReady=true,adlsDisplaySelected=false;
  struct {unsigned panel=0;}adlsWiring;XELP::PanelPWM adlsPanelPWM;
  uintptr_t orgADLSLightUpEDP=0;
- static bool adlsCapturePanelPWM(void*){assert(false);return false;}
+ static uint32_t adlsLightUpPanel(void*,void*,void*,const void*){assert(false);return 0;}
  static uint32_t wrapADLSLightUpEDP(void*,void*,void*,const void*);
  static bool display13PanelHealthy();
  Display13OutputWiring adlnOutputWiring;XELP::VBT::Ports firmwarePorts;

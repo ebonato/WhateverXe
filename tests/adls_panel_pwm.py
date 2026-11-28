@@ -3,7 +3,7 @@
 from pathlib import Path
 import hashlib,os,re,subprocess,tempfile,sys
 r=Path(__file__).resolve().parents[1];s=(r/'WhateverXe/kern_xe.cpp').read_text()
-names=['adlsPanelPWMTarget','adlsCapturePanelPWM','wrapADLSLightUpEDP','wrapADLSPanelBacklight','wrapADLSPanelPWMEnable']
+names=['adlsPanelPWMTarget','adlsCapturePanelPWM','adlsLightUpPanel','wrapADLSLightUpEDP','wrapADLSPanelBacklight','wrapADLSPanelPWMEnable']
 functions='\n'.join(re.search(r'(?:void|bool|uint32_t) XE::'+n+r'\(.*?\n\}',s,re.S).group() for n in names)
 install=s[s.index('    // ADLS_PANEL_PWM_INSTALL:'):s.index('    // ADLS_PANEL_PWM_INSTALL_END')]
 arrays={n:re.search(n+r'\[\]=\{([^}]+)',install).group(1) for n in ['lightEntry','brightnessEntry','enable']}
@@ -27,9 +27,12 @@ code=r'''
 #include <vector>
 #include <iterator>
 #include <sys/mman.h>
+#define arrsize(a) (sizeof(a)/sizeof((a)[0]))
+static void g15PublishSleep(){}
+PWM_STATE
 #define FunctionCast(f,p) reinterpret_cast<decltype(&f)>(p)
 constexpr uint32_t kIOReturnNotReady=0xe00002d8;
-struct IORegistryEntry {static IORegistryEntry* getRegistryRoot(){static IORegistryEntry o;return &o;}void setProperty(const char*,bool){}};
+struct IORegistryEntry {static IORegistryEntry* getRegistryRoot(){static IORegistryEntry o;return &o;}void setProperty(const char*,bool){} void setProperty(const char*,const void*,size_t){}};
 struct KernelPatcher {
  enum class Error{NoError,Failed};bool fail=false;unsigned routes=0,blocks=0;uintptr_t delta=0;
  struct RouteRequest {template<class T> RouteRequest(const char*,T,uintptr_t&) {}};
@@ -49,11 +52,12 @@ struct XE {
 
  bool adlsDisplaySelected=true,adlsPanelPWMReady=true,tglActive=true;XELP::PanelPWM adlsPanelPWM;
  XELP::VBT::Ports firmwarePorts;AlderLakeS::Wiring adlsWiring;
- struct {XELP::Family family=XELP::Family::AlderLakeS;}xeProfile;
+ XELP::Profile xeProfile=XELP::identify(0x46808086,0);
  TGLTCNativeFunctions tglTCNativeFunctions;void*tglObservationController=nullptr;
  uint64_t tglPlatformCopy[0x1c0/8]{};
  uintptr_t orgTGLRegisterRead=0,orgTGLRegisterWrite=0,orgADLSLightUpEDP=0,orgADLSPanelBacklight=0;
  static bool adlsPanelPWMTarget(void*,void*&,void*&);static bool adlsCapturePanelPWM(void*);
+ static uint32_t adlsLightUpPanel(void *controller,void *fb,void *path,const void *timing);
  static uint32_t wrapADLSLightUpEDP(void*,void*,void*,const void*);static uint32_t wrapADLSPanelBacklight(void*,uint32_t);
  static void wrapADLSPanelPWMEnable(void*);
  static uint32_t wrapTGLRegisterRead(void*,unsigned long);static void wrapTGLRegisterWrite(void*,unsigned long,uint32_t);
@@ -66,7 +70,8 @@ static void*owner=ctl;static uint32_t period=120000,control=1U<<29,duty=0,strap=
 static unsigned get=0,put=0,refs=0,reads=0,writes=0,nativeLight=0,nativeBacklight=0;
 static uint32_t base(void*,uint32_t){return 0;}static void aux(void*){}static void*lookup(uint32_t d){assert(d==0);return port;}
 static void getPG(void*p,uint32_t n){assert(p==power&&n==1);++get;++refs;}static void putPG(void*p,uint32_t n){assert(p==power&&n==1&&refs);++put;--refs;}
-static uint32_t read(void*a,unsigned long reg){assert(a==access&&refs);++reads;switch(reg){case 0x45404:return wells;case 0x42000:return 0x1000000;case 0xc8254:return period;case 0xc8250:return control;case 0xc2014:return strap;default:assert(false);return ~0U;}}
+static uint32_t read(void*a,unsigned long reg){assert(a==access&&refs);++reads;switch(reg){case 0x45404:return wells;case 0x42000:return 0x1000000;case 0xc8258:return duty;case 0xc8254:return period;
+ case 0xc7200:case 0xc7204:case 0x64000:case 0x60400:case 0x70008:case 0x70180:case 0x45504:case 0x46000:return 0;case 0xc8250:return control;case 0xc2014:return strap;default:assert(false);return ~0U;}}
 void XE::wrapTGLRegisterWrite(void*a,unsigned long reg,uint32_t v){assert(a==access);++writes;
  switch(reg){case 0xc8254:period=v;break;case 0xc8250:control=v;break;case 0xc8258:duty=v;break;default:assert(false);}}
 static uint32_t light(void*c,void*,void*,const void*){assert(c==ctl);++nativeLight;return 0x1234;}
@@ -110,6 +115,13 @@ int main(int argc,char**argv){
   assert(XE::wrapADLSLightUpEDP(ctl,nullptr,nullptr,nullptr)==0x1234 && nativeLight==1);
   assert(field<uint32_t>(ctl,0xe60)==120000 && get==put && !refs);
  }
+ // The A78B rev. 4 panel may lack the PWM capture witness. Use the live
+ // period only for the bound panel, and keep the native return and PG balance.
+ {XE g15;setup(g15);g15.xeProfile=XELP::identify(0xa78b8086,4);wells=0;
+  assert(XE::wrapADLSLightUpEDP(ctl,nullptr,nullptr,nullptr)==0x1234 && nativeLight==1);
+  assert(field<uint32_t>(ctl,0xe60)==period && get==put && !refs);
+  assert(XE::wrapADLSPanelBacklight(ctl,32768)==0x5678 && nativeBacklight==1);
+  owner=nullptr;assert(XE::wrapADLSLightUpEDP(ctl,nullptr,nullptr,nullptr)==kIOReturnNotReady && nativeLight==1);}
  // Display12 PWM and native delegation remain independent of Display13's
  // AUX backend. A Display13 call in this fixture is a hard failure above.
  for(auto family:{XELP::Family::AlderLakeS,XELP::Family::RaptorLakeS}) {
@@ -125,7 +137,7 @@ int main(int argc,char**argv){
   assert(!reads && !writes && !get && !put);
  }
  XE s;setup(s);assert(XE::wrapADLSLightUpEDP(ctl,nullptr,nullptr,nullptr)==0x1234&&nativeLight==1&&field<uint32_t>(ctl,0xe60)==120000);
- assert(get==put&&get==1&&!refs);const auto capturedReads=reads;
+ assert(get==put&&get==2&&!refs);const auto capturedReads=reads;
  for(unsigned v:{0U,1U,32768U,65535U}){assert(!XE::wrapADLSPanelBacklight(ctl,v));assert(duty==uint64_t(120000)*v/65535&&field<uint32_t>(ctl,0xe58)==v&&get==put&&!refs);}
  assert(!nativeBacklight);auto oldWrites=writes;assert(XE::wrapADLSPanelBacklight(ctl,65536)==kIOReturnNotReady&&writes==oldWrites);
  XE::wrapADLSPanelPWMEnable(access);assert(control==0xa0000000);
@@ -158,7 +170,7 @@ int main(int argc,char**argv){
  }
  puts("PASS production ADL-S PWM qualification, faults, balanced power, BIOS/VBT fallback, native PWM tail and 32-bit overflow counterexample");
 }
-'''.replace('INSTALL',install).replace('FUNCTIONS',functions).replace('LIGHT',arrays['lightEntry']).replace('BRIGHT',arrays['brightnessEntry']).replace('ENABLE',arrays['enable'])
+'''.replace('PWM_STATE',s[s.index('static uint32_t g15PWMStep='):s.index('bool XE::adlsPanelPWMTarget(')] + re.search(r'static bool g15NativePWM\(.*?\n\}',s,re.S)[0]).replace('INSTALL',install).replace('FUNCTIONS',functions).replace('LIGHT',arrays['lightEntry']).replace('BRIGHT',arrays['brightnessEntry']).replace('ENABLE',arrays['enable'])
 with tempfile.TemporaryDirectory(prefix='adls-panel-pwm-') as d:
  p=Path(d);(p/'test.cpp').write_text(code)
  subprocess.run(['clang++','-arch','x86_64','-std=c++17','-O1','-g','-fsanitize=address,undefined','-I'+str(r/'WhateverXe'),str(p/'test.cpp'),'-o',str(p/'test')],check=True)
