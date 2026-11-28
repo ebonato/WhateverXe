@@ -49,7 +49,7 @@ struct Event {
 // immutable raw sample only. It DOES NOT retire work, alter pending queues,
 // normalize identities, or select a legacy handler. In particular preempt to
 // idle must not be turned into new-queue promotion or inferred completion.
-inline Event classify(uint64_t raw) {
+inline Event classify(uint64_t raw,bool sameElementCompletion=true) {
 	const auto lo = static_cast<uint32_t>(raw);
 	const auto hi = static_cast<uint32_t>(raw >> 32);
 	Event event {raw,
@@ -81,7 +81,7 @@ inline Event classify(uint64_t raw) {
 		} else if (!(event.away == event.to)) {
 			if (!event.detail) event.kind = Kind::ElementComplete;
 			else if (event.detail <= 4) event.kind = Kind::ElementWait;
-		} else if (!event.detail) {
+		} else if (sameElementCompletion && !event.detail) {
 			// Same context in both ELSP elements: element 0 completed and the
 			// hardware continued with element 1. Without "switched to new
 			// queue" this is a completion, not a lite restore.
@@ -96,21 +96,21 @@ struct LegacyEntry { uint32_t flags, identity; };
 // Preserve the exact donor entry ABI, but derive every field from ONE snapshot.
 // A handler is selected from Event::kind, never BSF(flags & 15). This conversion
 // is not permission to dispatch: the raw identity and queue state need validation.
-inline LegacyEntry legacyEntry(const Event &event) {
+inline LegacyEntry legacyEntry(const Event &event,bool sameElementCompletion=true) {
 	const uint32_t lo = static_cast<uint32_t>(event.raw);
 	const uint32_t hi = static_cast<uint32_t>(event.raw >> 32);
 	const bool awayValid = !event.away.idle(), toValid = !event.to.idle();
 	const bool sameSubmission = event.away == event.to;
 	uint32_t flags = !awayValid && toValid ? 1 : 0;
 	if (event.detail == 5 || (awayValid && event.newQueue)) flags |= 2;
-	if (awayValid && toValid && !event.newQueue) flags |= 4;
+	if (awayValid && toValid && !event.newQueue && (sameElementCompletion || !sameSubmission)) flags |= 4;
 	if (awayValid && !toValid && !event.newQueue) flags |= 8;
 	if (awayValid && !event.detail) flags |= 0x10;
 	if (event.detail == 1) flags |= 0x20;
 	if (event.detail == 2) flags |= 0x40;
 	if (event.detail == 3) flags |= 0x100;
 	if (event.detail == 4) flags |= 0x80;
-	if (awayValid && sameSubmission && event.newQueue) flags |= 0x8000;
+	if (awayValid && sameSubmission && (event.newQueue || !sameElementCompletion)) flags |= 0x8000;
 	flags |= (lo & 4) << 9;
 	const uint32_t identity = ((lo & 0xF8) << 26) | ((lo << 10) & 0x3F0000)
 		| ((hi >> 3) & 0x1F800000) | ((hi >> 10) & 0xFFE0) | ((hi >> 12) & 7);

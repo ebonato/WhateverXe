@@ -194,7 +194,8 @@ void processAcpi(void *, KernelPatcher &patcher, size_t index, mach_vm_address_t
 } // namespace
 
 void g15KbdWakeInit() {
-    if (checkKernelArgument("-wex-g15-kbdwake-off")) return;
+    if (checkKernelArgument("-wex-g15-vbt-only") || checkKernelArgument("-wex-g15-sleep-off") ||
+        checkKernelArgument("-wex-g15-kbdwake-off")) return;
     tpWake = !checkKernelArgument("-wex-g15-tpwake-off");
     lilu.onKextLoadForce(&acpiPlatform, 1, processAcpi, nullptr);
 }

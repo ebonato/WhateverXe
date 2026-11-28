@@ -214,7 +214,7 @@ inline uint32_t ddi(Family family,uint32_t dvo) {
     }
     return PortCount;
 }
-inline Ports parse(const void *data,size_t length,Family family,const uint8_t *identity=nullptr) {
+inline Ports parse(const void *data,size_t length,Family family,const uint8_t *identity=nullptr,bool allowExternalDuplicates=true) {
     Ports r;
     if(!data || !length)return r;
     if(displayAdapter(family)==DisplayAdapter::Unknown){r.status=Status::Platform;return r;}
@@ -265,7 +265,7 @@ inline Ports parse(const void *data,size_t length,Family family,const uint8_t *i
             // G15 (03/11): a VBT do Dell G15 5530 (Hybrid) tem 2 entradas DIFERENTES no DVO 8 (DP/HDMI e HDMI, DDC
             // diferentes). O i915 so avisa e fica com a 1a; aqui tambem, marcando a porta como ambigua (nunca HDMI fixa).
             // So vale fora do painel: duplicata que disputa o eDP (tipo 0x1004 em qualquer das duas) segue o 0.8.3 (Conflict).
-            if((type&0x1004)==0x1004 || (u16(records[d]+2)&0x1004)==0x1004){r.status=Status::Conflict;return r;}
+            if(!allowExternalDuplicates || (type&0x1004)==0x1004 || (u16(records[d]+2)&0x1004)==0x1004){r.status=Status::Conflict;return r;}
             r.ambiguous|=1U<<d;continue;  // sem ++unmapped: o nativePPS0 recusa o painel se houver unmapped
         }
         records[d]=c;if((type&0x1004)==0x1004)panelHandle=u16(c);

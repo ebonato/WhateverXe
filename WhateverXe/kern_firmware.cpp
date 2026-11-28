@@ -1,5 +1,6 @@
 #include "kern_xe.hpp"
 #include "kern_dsi_math.hpp"
+#include <Headers/kern_util.hpp>
 #include <IOKit/pci/IOPCIDevice.h>
 #include <IOKit/IOMemoryDescriptor.h>
 
@@ -36,19 +37,20 @@ void XE::captureFirmware(IOPCIDevice *pci,const XELP::Profile &profile) {
                 pci->setProperty("TGLASLS",asls,32);
                 publishBytes(pci,"TGLOpRegion",bytes,8192);
                 const auto identity=XELP::VBT::panelEDID(bytes,8192);
+                const bool allowExternalDuplicates=checkKernelArgument("-wex-g15-vbt-only") || !checkKernelArgument("-wex-g15-vbt-off");
                 if(region.address) {
                     auto vbtMemory=IOMemoryDescriptor::withPhysicalAddress(region.address,region.bytes,kIODirectionIn);
                     auto vbtMap=vbtMemory ? vbtMemory->map(kIOMapReadOnly) : nullptr;
                     if(vbtMap && vbtMap->getVirtualAddress() && vbtMap->getLength()>=region.bytes) {
                         const auto data=reinterpret_cast<const void *>(vbtMap->getVirtualAddress());
-                        firmwarePorts=XELP::VBT::parse(data,region.bytes,profile.family,identity);
+                        firmwarePorts=XELP::VBT::parse(data,region.bytes,profile.family,identity,allowExternalDuplicates);
                         if(firmwarePorts.valid()){source=2;publishBytes(pci,"TGLVBT",data,firmwarePorts.bytes);}
                     }
                     if(vbtMap)vbtMap->release();
                     if(vbtMemory)vbtMemory->release();
                 }
                 if(!firmwarePorts.valid()) {
-                    const auto embedded=XELP::VBT::parse(bytes+0x400,region.inlineBytes,profile.family,identity);
+                    const auto embedded=XELP::VBT::parse(bytes+0x400,region.inlineBytes,profile.family,identity,allowExternalDuplicates);
                     if(embedded.valid()) {
                         firmwarePorts=embedded;source=1;
                         publishBytes(pci,"TGLVBT",bytes+0x400,firmwarePorts.bytes);

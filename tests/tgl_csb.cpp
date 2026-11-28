@@ -103,6 +103,8 @@ static void eventTests() {
 	// Same submission in both elements, no new queue: complete the element.
 	const auto same=classify(0x0001000000010000ULL);
 	assert(same.kind==Kind::ElementComplete && legacyEntry(same).flags==0x14);
+	const auto upstreamSame=classify(same.raw,false);
+	assert(upstreamSame.kind==Kind::Invalid && legacyEntry(upstreamSame,false).flags==0x8010);
 	check(2,2,false,1,Kind::Invalid);
 	for (unsigned detail = 6; detail <= 15; ++detail) {
 		check(1, 2, false, detail, Kind::Invalid);

@@ -503,6 +503,11 @@ uint32_t tglCPSCounts[17] {}; // attempts, failures, GGTT, pointer, RCS, samples
                            // bit set/unset, last7304, last21C0, ptr match/mismatch
 // G15 (21/11): workarounds de contexto no batch acima. g15CtxWaStat = {pares no LRI, amostras com o ponteiro do batch no
 // contexto residente, dessas com 0xE18C b15 ligado, ultimo 0xE18C, ultimo 0x7018, ultimo 0x7300, amostras sem o ponteiro}.
+// Parsed once before the graphics kext callbacks. Diagnostics stay available
+// with the VBT-only preset so a stalled boot can still leave a progress log.
+static struct {
+ bool vbtOnly, modesetOff, cdclkOff, pwmOff, powerOff, sleepOff, queuesOff;
+} g15Options;
 static uint32_t g15CtxWaPairs;
 static uint32_t g15CtxWaStat[6];
 static bool g15CtxWaSerialize(void *,void *,OSSerialize *serializer) {
@@ -552,7 +557,7 @@ static bool tglCPSPrepare(void *owner) {
  //   COMMON_SLICE_CHICKEN4 0x7300 masked bit 6  (DISABLE_TDC_LOAD_BALANCING_CALC) Wa_1606376872
  // -wex-g15-ctxwa-off tira os 3; -wex-g15-ctxwa-e18c deixa so o 0xE18C. Leitura: "G15CtxWaLive" e linha G15-ctxwa do hang log.
  uint32_t batch[16] {0,0,0x7304,0x02000200,0x6604,0xE0040000,0xE4F4,0x40004000};unsigned nb=8;
- if(!checkKernelArgument("-wex-g15-ctxwa-off")) {
+ if(!g15Options.queuesOff && !checkKernelArgument("-wex-g15-ctxwa-off")) {
   batch[nb++]=0xE18C;batch[nb++]=0x80008000;
   if(!checkKernelArgument("-wex-g15-ctxwa-e18c")) {
    batch[nb++]=0x7018;batch[nb++]=0x20002000;
@@ -4735,7 +4740,7 @@ void XE::selectProfile(const XELP::Profile &profile) {
         profile.admitted() && !profile.overridden() &&
         XELP::displayAdapter(profile.family)==XELP::DisplayAdapter::ADLS &&
         XELP::kernelOS(version)==XELP::OS::Tahoe);
-    rplsMemoryRequested=rplsMemoryAdmitted && !checkKernelArgument("-wex-rpls-ggtt-compat-off") &&
+    rplsMemoryRequested=rplsMemoryAdmitted && !checkKernelArgument("-wex-g15-vbt-only") && !checkKernelArgument("-wex-rpls-ggtt-compat-off") &&
         !checkKernelArgument("-wex-noaccel") && !checkKernelArgument("-wex-tgl-off");
     // RPLS_MEMORY_PROFILE_END
     display12SmallGTDetected=profile.admitted() && XELP::display12SmallGT(profile.gt);
@@ -5247,7 +5252,7 @@ bool XE::xelpInstallHostRPS(KernelPatcher &patcher,size_t index,mach_vm_address_
         KernelPatcher::RouteRequest route(symbol,tglHostPMNotify,tglOriginalPMNotify);
         ready=patcher.routeMultiple(index,&route,1,address,size);patcher.clearError();
     }
-    if(ready) {   // G15 #176: governador pela atividade (ligado por padrao)
+    if(ready && !g15Options.powerOff) {   // G15 #176: governador pela atividade (ligado por padrao)
         char arg[8];
         if(PE_parse_boot_argn("-wex-g15-gtgov-off",arg,sizeof(arg)))g15GtGov=0;
         sysctl_register_oid(&sysctl__debug_g15gtgov);sysctl_register_oid(&sysctl__debug_g15gtgov_info);
@@ -5256,6 +5261,18 @@ bool XE::xelpInstallHostRPS(KernelPatcher &patcher,size_t index,mach_vm_address_
 }
 
 void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
+ g15Options.vbtOnly=checkKernelArgument("-wex-g15-vbt-only");
+ g15Options.modesetOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-modeset-off");
+ g15Options.cdclkOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-cdclk-off");
+ g15Options.pwmOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-pwm-off");
+ g15Options.powerOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-power-off");
+ g15Options.sleepOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-sleep-off");
+ g15Options.queuesOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-queues-off");
+ if(g15Options.vbtOnly)g15PcActive=0;
+ if(g15Options.powerOff)g15GtGov=0;
+ IORegistryEntry::getRegistryRoot()->setProperty("G15VBTOnly",g15Options.vbtOnly);
+ SYSLOG("igfx","G15 controls vbtOnly=%d modesetOff=%d cdclkOff=%d pwmOff=%d powerOff=%d sleepOff=%d queuesOff=%d",
+  g15Options.vbtOnly,g15Options.modesetOff,g15Options.cdclkOff,g15Options.pwmOff,g15Options.powerOff,g15Options.sleepOff,g15Options.queuesOff);
 	// Console geometry handed over by boot.efi (boot_args.Video, immutable, read only). Plane coherence adopts the
 	// GOP plane only if pitch, size, depth and graphics mode agree with it.
 	if (auto pe = reinterpret_cast<PE_state_t *>(patcher.solveSymbol(KernelPatcher::KernelID, "_PE_state"))) {
@@ -13592,7 +13609,7 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 			}
 			patcher.clearError();
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLCPSColorPipeReady",cpsOK);
-			g15FbResBoot(patcher,index,address,size); // G15 #131: console do GOP descrito LINEAR
+			if(!g15Options.vbtOnly)g15FbResBoot(patcher,index,address,size); // G15 #131: console do GOP descrito LINEAR
 			// Linux Gen12 Wa_18022495364: an INDIRECT_CTX cache invalidation,
 			// distinct from ring PIPE_CONTROL. Keep the per-context batch intact.
 			bool contextCacheOK=!contextCacheRequested;
@@ -14618,7 +14635,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
                 IORegistryEntry::getRegistryRoot()->setProperty("ADLSPortInitReady",adlsPortInitReady);
                 patcher.clearError();
             }
-			if(adlsDisplaySelected) {
+			if(adlsDisplaySelected && !g15Options.vbtOnly) {
 				adlsPlaneLock=IOSimpleLockAlloc();
 				adlsPlaneCoherenceEnabled=adlsPlaneLock && checkKernelArgument("-wex-g15-131") && !checkKernelArgument("-wex-g15-plane-coherence-off"); // 14/11: o passo 1 do gupaixao repetiu o logo por mais tempo aqui: so com -wex-g15-131
 			}
@@ -15159,7 +15176,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
      adlsDisableCDClock=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN31AppleIntelFramebufferController14disableCDClockEv",address,size);
      adlsSetCDClock=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN31AppleIntelFramebufferController19setCDClockFrequencyEy",address,size);
      patcher.clearError();
-     bool cdReady=adlsDisableCDClock && adlsSetCDClock && orgTGLRegisterRead;
+     bool cdReady=!g15Options.cdclkOff && adlsDisableCDClock && adlsSetCDClock && orgTGLRegisterRead;
      if(cdReady) {
       KernelPatcher::RouteRequest route("__ZN31AppleIntelFramebufferController21probeCDClockFrequencyEv",wrapADLSCDClockProbe,orgADLSCDClockProbe);
       cdReady=patcher.routeMultiple(index,&route,1,address,size);patcher.clearError();
@@ -15174,12 +15191,12 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
      adlsPanelPowerFn=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN31AppleIntelFramebufferController15hwSetPanelPowerEj",address,size);
      adlsDC6On=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN31AppleIntelFramebufferController11enableHWDC6Ev",address,size);
      adlsDC6Off=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN31AppleIntelFramebufferController12disableHWDC6Ev",address,size);
-     g15PsrBoot(patcher,index,address,size,orgTGLFastRegisterWrite!=0); // G15 PSR: so com o boot-arg wexg15psr
-     g15MuxBoot(patcher,index,address,size); // G15 mux PS8461E: sysctl debug.g15edp_recover (recoverDPLink da Apple)
-     g15PcBoot(patcher,index,address,size,orgTGLRegisterWrite); // G15 #131 passo 1: par do doador antes de cada flip
-     g15XtBoot(); // G15 #131 (22/11): console regravado no layout X na tomada do painel
+     if(!g15Options.powerOff && !g15Options.modesetOff)g15PsrBoot(patcher,index,address,size,orgTGLFastRegisterWrite!=0); // G15 PSR: so com o boot-arg wexg15psr
+     if(!g15Options.modesetOff)g15MuxBoot(patcher,index,address,size); // G15 mux PS8461E: sysctl debug.g15edp_recover (recoverDPLink da Apple)
+     if(!g15Options.vbtOnly)g15PcBoot(patcher,index,address,size,orgTGLRegisterWrite); // G15 #131 passo 1: par do doador antes de cada flip
+     if(!g15Options.vbtOnly)g15XtBoot(); // G15 #131 (22/11): console regravado no layout X na tomada do painel
      patcher.clearError();
-     bool smReady=adlsPanelPowerFn && orgTGLRegisterRead;
+     bool smReady=!g15Options.modesetOff && adlsPanelPowerFn && orgTGLRegisterRead;
      if(smReady) {
       KernelPatcher::RouteRequest route("__ZN31AppleIntelFramebufferController9hwSetModeEP21AppleIntelFramebufferP21AppleIntelDisplayPathPK29IODetailedTimingInformationV2",wrapADLSSetMode,orgADLSSetMode);
       smReady=patcher.routeMultiple(index,&route,1,address,size);patcher.clearError();
@@ -15686,7 +15703,7 @@ bool XE::adlsCapturePanelPWM(void *controller) {
  f.putPG(power,1);return s->adlsPanelPWM.valid();
 }
 static bool g15NativePWM(const XELP::Profile &profile) {
- return profile.identity==0xA78B8086 && profile.revision==4 && !profile.overridden();
+ return !g15Options.pwmOff && profile.identity==0xA78B8086 && profile.revision==4 && !profile.overridden();
 }
 uint32_t XE::adlsLightUpPanel(void *controller,void *fb,void *path,const void *timing) {
  auto s=callbackXE;
@@ -17062,7 +17079,7 @@ struct TGLCSBIO {
 static uint32_t g15GtWaStat[5]={};
 static void g15GtWa(TGLCSBIO &io) {
  static int off=-1;if(off<0)off=checkKernelArgument("-wex-g15-gtwa-off");
- if(off || io.engine!=0)return;
+ if(g15Options.queuesOff || off || io.engine!=0)return;
  io.acquire();
  auto r=[&](uint32_t a){return *reinterpret_cast<volatile uint32_t *>(io.bar+a);};
  auto w=[&](uint32_t a,uint32_t v){*reinterpret_cast<volatile uint32_t *>(io.bar+a)=v;(void)*reinterpret_cast<volatile uint32_t *>(io.bar+a);};
@@ -17151,7 +17168,7 @@ static uint64_t g15ExecWakeTakesE=0,g15ExecWakeRelsE=0;
 static void g15ExecWakeTimer(thread_call_param_t,thread_call_param_t);
 static thread_call_t g15ExecWakeCall;
 static void g15ExecWakeArgs() {
- if(g15ExecWakeOff<0)g15ExecWakeOff=checkKernelArgument("-wex-g15-execwake-off");
+ if(g15ExecWakeOff<0)g15ExecWakeOff=g15Options.powerOff || checkKernelArgument("-wex-g15-execwake-off");
  if(!g15ExecWakeCall && !g15ExecWakeOff){static volatile uint32_t once=0;if(__sync_bool_compare_and_swap(&once,0,1))g15ExecWakeCall=thread_call_allocate(g15ExecWakeTimer,nullptr);}
  if(g15ExecWakeRcsOnly<0)g15ExecWakeRcsOnly=checkKernelArgument("-wex-g15-execwake-rcs");
 }
@@ -17178,6 +17195,11 @@ static void g15ExecWakeReleaseRcs() {
  ++g15ExecWakeRels;
 }
 static uint64_t g15WrapWillSleep(void *acc) {
+ if(g15Options.sleepOff) {
+  g15PsrLeave(3);
+  g15ExecWakeRelease();
+  return reinterpret_cast<uint64_t (*)(void *)>(g15OrgWillSleep)(acc);
+ }
  g15WillSleepN++;g15WillSleepT=mach_absolute_time();g15CSBSinceSleep=0;
  g15PsrLeave(3);
  g15ExecWakeRelease();
@@ -17218,6 +17240,7 @@ static void g15PublishSleep() {
  { uint64_t f=g15CSBFixed;IORegistryEntry::getRegistryRoot()->setProperty("G15CSBFixed",f,64); }
 }
 static uint64_t g15WrapDidWake(void *acc) {
+ if(g15Options.sleepOff)return reinterpret_cast<uint64_t (*)(void *)>(g15OrgDidWake)(acc);
  g15DidWakeN++;g15DidWakeT=mach_absolute_time();
  const auto ret=reinterpret_cast<uint64_t (*)(void *)>(g15OrgDidWake)(acc);
  g15PublishSleep();return ret;
@@ -17238,24 +17261,24 @@ bool XE::installTGLCSB12(KernelPatcher &patcher,size_t index,mach_vm_address_t a
    {"__ZN16IntelAccelerator15systemWillSleepEv",g15WrapWillSleep,g15OrgWillSleep},
    {"__ZN16IntelAccelerator13systemDidWakeEv",g15WrapDidWake,g15OrgDidWake}
   };
-  const bool g15ok=patcher.routeMultiple(index,g15routes,2,address,size);patcher.clearError();
+  const bool g15ok=!(g15Options.sleepOff && g15Options.powerOff) && patcher.routeMultiple(index,g15routes,2,address,size);patcher.clearError();
   IORegistryEntry::getRegistryRoot()->setProperty("G15SleepTraceReady",g15ok);
   // G15 (11/11): estado do escalonador quando o IOAccel acusa falta de progresso (antes do reset) e destravamentos
   // candidatos por mascara (boot-arg wexg15unstick; 0 = so registra). Ver g15WrapCheckProgress.
   KernelPatcher::RouteRequest g15p[] {{"__ZN12IGScheduler516checkForProgressE10IGHwCsType",g15WrapCheckProgress,g15OrgCheckProgress}};
   const bool pok=patcher.routeMultiple(index,g15p,1,address,size);patcher.clearError();
-  PE_parse_boot_argn("wexg15unstick",&g15UnstickMask,sizeof(g15UnstickMask));
+  if(!g15Options.queuesOff)PE_parse_boot_argn("wexg15unstick",&g15UnstickMask,sizeof(g15UnstickMask));
   // G15 (16/11): o reset do RCS zera tambem o CCS; ver g15WrapResetEngine. -wex-g15-ccsreset-off desliga.
-  g15CcsResetOff=checkKernelArgument("-wex-g15-ccsreset-off");
+  g15CcsResetOff=g15Options.queuesOff || checkKernelArgument("-wex-g15-ccsreset-off");
   // 16/11 19:04: a restauracao por software do CCS (4 registradores) deixa o CCS sem executar nada; fica so com este boot-arg.
   // Sem ele, o CCS passa pelo reset completo da propria Apple (detectado sem progresso), e o banimento age nesse reset.
   g15CcsSwReset=checkKernelArgument("-wex-g15-ccsreset-sw");
-  g15GsyncOn=checkKernelArgument("-wex-g15-gsync");
+  g15GsyncOn=!g15Options.queuesOff && checkKernelArgument("-wex-g15-gsync");
   // 16/11 21:00 (PRM TGL Vol14, "SVSM: Dual Context - Invalidate hang": o escalonador tem de garantir que CCS e RCS nao
   // rodem em paralelo; invalidar o state cache com o sampler ativo trava). O i915 nunca usa o CCS no TGL; a Apple liga
   // pelo Info.plist (EnableMultiContext=1; padrao do codigo 0). Com -wex-g15-noccs a chave lida em populateAccelConfig
   // vira "EnableMultiContexX" (nao existe -> 0): "Multi-Context (Compute Command Streamer) Disabled!", compute no RCS.
-  if(checkKernelArgument("-wex-g15-noccs")) {
+  if(!g15Options.vbtOnly && checkKernelArgument("-wex-g15-noccs")) {
    static const uint8_t f[]="EnableMultiContext",r[]="EnableMultiContexX";
    auto site=reinterpret_cast<uint8_t *>(address+0x94AC6);
    bool ok=currentGraphics && size>0x94AC6+sizeof(f) && !memcmp(site,f,sizeof(f));
@@ -17381,6 +17404,10 @@ bool XE::wrapTGLCSBInit(void *streamer,void *owner,void *loop,void *scheduler,un
  return ok;
 }
 void XE::wrapTGLCSBWake(void *streamer) {
+ if(g15Options.sleepOff) {
+  tglCSBInitialize(streamer);
+  return;
+ }
  g15ResetWakeN++;g15ResetWakeT=mach_absolute_time();g15CSBSinceReset=0;
  // G15 (08/11): o resetOnWake nativo so poe os ponteiros do CSB em 7 (modo de 6 eventos); NAO chamar (teste 9: panic
  // "CSB12 native/software head mismatch"). O que falta no despertar e o modo: a GPU perde energia no repouso e o
@@ -17824,7 +17851,7 @@ static void g15CcsUnblockBanned(void *streamer) {
  if(freed)g15KickAll();
 }
 void XE::wrapTGLCSBReset(void *streamer) {
- g15CcsBanFromReset(streamer);
+ if(!g15Options.queuesOff)g15CcsBanFromReset(streamer);
  g15LogResetState(streamer);g15LogHist("reset",g15ResetLogN);if(g15ResetLogN<=24)g15LogFlush();
  tglCSBInitialize(streamer);
  FunctionCast(wrapTGLCSBReset,callbackXE->orgTGLCSBReset)(streamer);
@@ -17982,7 +18009,9 @@ void XE::wrapTGLCSBProcess(void *streamer,uint32_t flags) {
   *reinterpret_cast<uint32_t *>(io.streamer+0x1C04)!=engine.state.head)
   PANIC("igfx","CSB12 native/software head mismatch e=%u",io.engine);
  auto consume=[&](const TGLCSB::Sample &sample) {
-  const auto event=TGLCSB::classify(sample.raw);const auto entry=TGLCSB::legacyEntry(event);
+  const bool sameElementCompletion=!g15Options.queuesOff;
+  const auto event=TGLCSB::classify(sample.raw,sameElementCompletion);
+  const auto entry=TGLCSB::legacyEntry(event,sameElementCompletion);
   engine.lastRaw=sample.raw;engine.retries+=sample.retries;
   engine.fallback+=sample.source==TGLCSB::Source::MMIO;
   *reinterpret_cast<uint32_t *>(io.streamer+0x1C04)=engine.state.head;
@@ -22196,12 +22225,12 @@ uint32_t XE::wrapADLSSetMode(void *controller,void *fb,void *path,const void *ti
         // rec[1]: 4 = DC tirado, 8 = CDCLK religado, 16 = DBUF pedido. -wex-g15-wakefix-off desliga.
         static int wakeFixOff=-1;if(wakeFixOff<0)wakeFixOff=checkKernelArgument("-wex-g15-wakefix-off");
         const uint32_t cdpll=wrapTGLRegisterRead(access,0x46070);
-        if(!wakeFixOff && cdpll!=~0U && !(cdpll&0x80000000U)) {
+        if(!g15Options.powerOff && !wakeFixOff && cdpll!=~0U && !(cdpll&0x80000000U)) {
             const uint32_t dc=wrapTGLRegisterRead(access,0x45504);
             if(dc!=~0U && (dc&3)) {rec[1]|=4;wrapTGLRegisterWrite(access,0x45504,dc&~3U);IODelay(100);}
             const uint32_t ref=wrapTGLRegisterRead(access,0x51004)>>29;
             static const uint64_t pll[]={19200000ULL*68,24000000ULL*54,38400000ULL*34};
-            if(ref<3 && callbackXE->adlsSetCDClock) {
+            if(!g15Options.cdclkOff && ref<3 && callbackXE->adlsSetCDClock) {
                 rec[1]|=8;reinterpret_cast<void (*)(void *,uint64_t)>(callbackXE->adlsSetCDClock)(controller,pll[ref]);
             }
             static const uint32_t dbuf[]={0x45008,0x44FE8};

@@ -105,6 +105,7 @@ int main(int argc,char **argv){
  auto g15=table({{0x68c6,8,3},{0x60d6,8,2}});
  auto external=parse(g15.data(),g15.size(),Family::RaptorLakeS);
  assert(external.valid() && external.present==0x10 && external.ambiguous==0x10 && !external.unmapped);
+ assert(parse(g15.data(),g15.size(),Family::RaptorLakeS,nullptr,false).status==Status::Conflict);
  assert(external.port[4].type==0x68c6 && external.port[4].ddc==3);
 
  // A competing eDP child must still reject the table in either order.

@@ -29,6 +29,7 @@ code=r'''
 #include <sys/mman.h>
 #define arrsize(a) (sizeof(a)/sizeof((a)[0]))
 static void g15PublishSleep(){}
+static struct { bool pwmOff; } g15Options;
 PWM_STATE
 #define FunctionCast(f,p) reinterpret_cast<decltype(&f)>(p)
 constexpr uint32_t kIOReturnNotReady=0xe00002d8;
@@ -128,6 +129,11 @@ int main(int argc,char**argv){
   XE::wrapADLSPanelPWMEnable(port);assert(writes==1);
   owner=nullptr;XE::wrapADLSPanelPWMEnable(access);assert(writes==1);
   assert(XE::wrapADLSLightUpEDP(ctl,nullptr,nullptr,nullptr)==kIOReturnNotReady && nativeLight==1);}
+ {XE g15;setup(g15);g15.xeProfile=XELP::identify(0xa78b8086,4);wells=0;g15Options.pwmOff=true;
+  assert(XE::wrapADLSLightUpEDP(ctl,nullptr,nullptr,nullptr)==kIOReturnNotReady && nativeLight==0);
+  assert(XE::wrapADLSPanelBacklight(ctl,32768)==kIOReturnNotReady && nativeBacklight==0);
+  XE::wrapADLSPanelPWMEnable(access);assert(writes==0 && get==put && !refs);
+  g15Options.pwmOff=false;}
  // Display12 PWM and native delegation remain independent of Display13's
  // AUX backend. A Display13 call in this fixture is a hard failure above.
  for(auto family:{XELP::Family::AlderLakeS,XELP::Family::RaptorLakeS}) {

@@ -34,6 +34,8 @@ The physical takeover and subsequent scanout require a separate hardware run.
 
 ## Maintaining test contracts
 
+The VBT and panel fixtures also exercise strict external duplicate rejection and refusal of native PWM fallback with the G15 changes disabled. The CSB fixture checks the 0.8.6 classification and flag word for the same hardware event in both modes.
+
 The G15 integration exercises the captured same-submission CSB completion, its legacy element-switch flags, and rejection of a reserved detail in the same queue sequence. The ADL-S PWM fixture also exercises native delegation on the physical A78B revision 4 with a qualified panel but missing capture witness. Invalid ownership and unavailable hardware periods still reject light-up. The Display13 fixture treats any call to the ADL-S panel path as a test failure.
 
 `tgl_recovery` runs the production wrapper and helper against ABI-matched
