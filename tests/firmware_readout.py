@@ -19,9 +19,11 @@ code=r'''
 #include "kern_display13_panel.hpp"
 #include "kern_alderlake_s.hpp"
 #include "firmware_panel_fixture.hpp"
-static bool checkKernelArgument(const char *) { return false; }
 bool auditEnabled=false;
-bool checkKernelArgument(const char *arg){assert(!strcmp(arg,"-wex-dsi-audit"));return auditEnabled;}
+bool checkKernelArgument(const char *arg){
+ if(!strcmp(arg,"-wex-g15-vbt-only") || !strcmp(arg,"-wex-g15-vbt-off"))return false;
+ assert(!strcmp(arg,"-wex-dsi-audit"));return auditEnabled;
+}
 #define OSDynamicCast(type,ptr) (ptr)
 constexpr unsigned kIODirectionIn=1,kIOMapReadOnly=2;
 struct OSData {

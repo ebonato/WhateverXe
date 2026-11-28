@@ -62,6 +62,7 @@ static std::set<std::string> args;
 bool checkKernelArgument(const char *name) { return args.count(name); }
 #define SYSLOG(...) ((void)0)
 #define IOLog(...) ((void)0)
+// G15_OPTIONS
 static bool display13Offline;
 static int kextIntelTGLFb, kextAppleIntelTGLCompat, kextIntelTGL;
 static struct { void onKextLoadForce(int *) {} } lilu;
@@ -112,6 +113,17 @@ int main() {
   assert(wrapTGLFramebufferStartGate());
   assert(wrapTGLAcceleratorStartGate()==(!(bits&1) || (bits&2)));
   assert(wrapTGLAcceleratorProbeGate()==(!(bits&1) || (bits&2)));
+ }
+ // Exercise independent selections, including compute-on-render with the VBT preset.
+ const char *switches[]={"-wex-g15-modeset-off","-wex-g15-cdclk-off","-wex-g15-pwm-off",
+     "-wex-g15-power-off","-wex-g15-sleep-off","-wex-g15-queues-off","-wex-g15-vbt-only","-wex-g15-noccs"};
+ for(unsigned mask=0;mask<256;++mask) {
+  args.clear();
+  for(unsigned i=0;i<8;++i)if(mask&(1U<<i))args.insert(switches[i]);
+  const auto options=g15ReadOptions();
+  const bool groups[]={options.modesetOff,options.cdclkOff,options.pwmOff,options.powerOff,options.sleepOff,options.queuesOff};
+  for(unsigned i=0;i<6;++i)assert(groups[i]==bool(mask&(64U|(1U<<i))));
+  assert(options.vbtOnly==bool(mask&64U) && options.disableCCS==bool(mask&128U));
  }
  // Every implemented ADL-N/Twin ID enables the qualified normal path without args.
  XE xe;
@@ -211,7 +223,7 @@ int main() {
  xe=XE{};xe.selectProfile(XELP::identify(0x9A498086,0));assert(!xe.tglRequested);
 
 }
-'''.replace('// ACTUAL_SOURCE', init + entry).replace('// PREREQUISITES', '\n'.join(prerequisites))
+'''.replace('// G15_OPTIONS', xe[xe.index('struct G15Options {'):xe.index('static G15Options g15Options')]).replace('// ACTUAL_SOURCE', init + entry).replace('// PREREQUISITES', '\n'.join(prerequisites))
 with tempfile.TemporaryDirectory(prefix='wex-boot-args-') as directory:
     directory = Path(directory)
     cpp, exe = directory / 'test.cpp', directory / 'test'

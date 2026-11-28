@@ -505,9 +505,22 @@ uint32_t tglCPSCounts[17] {}; // attempts, failures, GGTT, pointer, RCS, samples
 // contexto residente, dessas com 0xE18C b15 ligado, ultimo 0xE18C, ultimo 0x7018, ultimo 0x7300, amostras sem o ponteiro}.
 // Parsed once before the graphics kext callbacks. Diagnostics stay available
 // with the VBT-only preset so a stalled boot can still leave a progress log.
-static struct {
- bool vbtOnly, modesetOff, cdclkOff, pwmOff, powerOff, sleepOff, queuesOff;
-} g15Options;
+struct G15Options {
+ bool vbtOnly, modesetOff, cdclkOff, pwmOff, powerOff, sleepOff, queuesOff, disableCCS;
+};
+static G15Options g15ReadOptions() {
+ G15Options options {};
+ options.vbtOnly=checkKernelArgument("-wex-g15-vbt-only");
+ options.modesetOff=options.vbtOnly || checkKernelArgument("-wex-g15-modeset-off");
+ options.cdclkOff=options.vbtOnly || checkKernelArgument("-wex-g15-cdclk-off");
+ options.pwmOff=options.vbtOnly || checkKernelArgument("-wex-g15-pwm-off");
+ options.powerOff=options.vbtOnly || checkKernelArgument("-wex-g15-power-off");
+ options.sleepOff=options.vbtOnly || checkKernelArgument("-wex-g15-sleep-off");
+ options.queuesOff=options.vbtOnly || checkKernelArgument("-wex-g15-queues-off");
+ options.disableCCS=checkKernelArgument("-wex-g15-noccs");
+ return options;
+}
+static G15Options g15Options {};
 static uint32_t g15CtxWaPairs;
 static uint32_t g15CtxWaStat[6];
 static bool g15CtxWaSerialize(void *,void *,OSSerialize *serializer) {
@@ -5261,13 +5274,7 @@ bool XE::xelpInstallHostRPS(KernelPatcher &patcher,size_t index,mach_vm_address_
 }
 
 void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
- g15Options.vbtOnly=checkKernelArgument("-wex-g15-vbt-only");
- g15Options.modesetOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-modeset-off");
- g15Options.cdclkOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-cdclk-off");
- g15Options.pwmOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-pwm-off");
- g15Options.powerOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-power-off");
- g15Options.sleepOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-sleep-off");
- g15Options.queuesOff=g15Options.vbtOnly || checkKernelArgument("-wex-g15-queues-off");
+ g15Options=g15ReadOptions();
  if(g15Options.vbtOnly)g15PcActive=0;
  if(g15Options.powerOff)g15GtGov=0;
  IORegistryEntry::getRegistryRoot()->setProperty("G15VBTOnly",g15Options.vbtOnly);
@@ -17278,7 +17285,7 @@ bool XE::installTGLCSB12(KernelPatcher &patcher,size_t index,mach_vm_address_t a
   // rodem em paralelo; invalidar o state cache com o sampler ativo trava). O i915 nunca usa o CCS no TGL; a Apple liga
   // pelo Info.plist (EnableMultiContext=1; padrao do codigo 0). Com -wex-g15-noccs a chave lida em populateAccelConfig
   // vira "EnableMultiContexX" (nao existe -> 0): "Multi-Context (Compute Command Streamer) Disabled!", compute no RCS.
-  if(!g15Options.vbtOnly && checkKernelArgument("-wex-g15-noccs")) {
+  if(g15Options.disableCCS) {
    static const uint8_t f[]="EnableMultiContext",r[]="EnableMultiContexX";
    auto site=reinterpret_cast<uint8_t *>(address+0x94AC6);
    bool ok=currentGraphics && size>0x94AC6+sizeof(f) && !memcmp(site,f,sizeof(f));
