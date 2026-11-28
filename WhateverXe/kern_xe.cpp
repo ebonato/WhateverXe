@@ -15794,10 +15794,12 @@ void XE::wrapADLSPanelPWMEnable(void *access) {
  if(s->display13FramebufferRequested){display13PanelPWMEnable(access);return;}uint32_t value=0x80000000;
  if(s->adlsDisplaySelected && s->adlsWiring.panel) {
   void *expected,*power;
+  if(!adlsPanelPWMTarget(s->tglObservationController,expected,power) || access!=expected)return;
   if(!s->adlsPanelPWM.valid()) {
    // G15 (08/11): a captura do PWM falha sempre no G15 (fusivel 0x42000 bit 24) e aqui saia sem escrever nada. No boot o
    // GOP deixa o PWM ligado, mas no despertar do repouso o 0xC8250 volta zerado (teste 7: PP_STATUS ligado, DDI/pipe/
    // plano ativos, 0xC8250=0): tela sem luz de fundo. Faz a escrita que a Apple faria, com a polaridade da VBT.
+   if(!g15NativePWM(s->xeProfile))return;
    static uint32_t g15Enable=0;g15Enable++;
    if(s->firmwarePorts.panel.activeLowPWM)value|=1U<<29;
    wrapTGLRegisterWrite(access,0xC8250,value);
@@ -15805,7 +15807,6 @@ void XE::wrapADLSPanelPWMEnable(void *access) {
    IORegistryEntry::getRegistryRoot()->setProperty("G15ADLSPWMEnable",rec,sizeof(rec));
    return;
   }
-  if(!adlsPanelPWMTarget(s->tglObservationController,expected,power) || access!=expected)return;
   value|=s->adlsPanelPWM.polarity;
  }
  wrapTGLRegisterWrite(access,0xC8250,value);

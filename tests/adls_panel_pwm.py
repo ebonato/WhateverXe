@@ -72,6 +72,9 @@ static uint32_t base(void*,uint32_t){return 0;}static void aux(void*){}static vo
 static void getPG(void*p,uint32_t n){assert(p==power&&n==1);++get;++refs;}static void putPG(void*p,uint32_t n){assert(p==power&&n==1&&refs);++put;--refs;}
 static uint32_t read(void*a,unsigned long reg){assert(a==access&&refs);++reads;switch(reg){case 0x45404:return wells;case 0x42000:return 0x1000000;case 0xc8258:return duty;case 0xc8254:return period;
  case 0xc7200:case 0xc7204:case 0x64000:case 0x60400:case 0x70008:case 0x70180:case 0x45504:case 0x46000:return 0;case 0xc8250:return control;case 0xc2014:return strap;default:assert(false);return ~0U;}}
+uint32_t XE::wrapTGLRegisterRead(void*a,unsigned long reg){
+ assert(a==access && reg==0xc8250);return control;
+}
 void XE::wrapTGLRegisterWrite(void*a,unsigned long reg,uint32_t v){assert(a==access);++writes;
  switch(reg){case 0xc8254:period=v;break;case 0xc8250:control=v;break;case 0xc8258:duty=v;break;default:assert(false);}}
 static uint32_t light(void*c,void*,void*,const void*){assert(c==ctl);++nativeLight;return 0x1234;}
@@ -121,7 +124,10 @@ int main(int argc,char**argv){
   assert(XE::wrapADLSLightUpEDP(ctl,nullptr,nullptr,nullptr)==0x1234 && nativeLight==1);
   assert(field<uint32_t>(ctl,0xe60)==period && get==put && !refs);
   assert(XE::wrapADLSPanelBacklight(ctl,32768)==0x5678 && nativeBacklight==1);
-  owner=nullptr;assert(XE::wrapADLSLightUpEDP(ctl,nullptr,nullptr,nullptr)==kIOReturnNotReady && nativeLight==1);}
+  XE::wrapADLSPanelPWMEnable(access);assert(writes==1 && control==0xa0000000);
+  XE::wrapADLSPanelPWMEnable(port);assert(writes==1);
+  owner=nullptr;XE::wrapADLSPanelPWMEnable(access);assert(writes==1);
+  assert(XE::wrapADLSLightUpEDP(ctl,nullptr,nullptr,nullptr)==kIOReturnNotReady && nativeLight==1);}
  // Display12 PWM and native delegation remain independent of Display13's
  // AUX backend. A Display13 call in this fixture is a hard failure above.
  for(auto family:{XELP::Family::AlderLakeS,XELP::Family::RaptorLakeS}) {
