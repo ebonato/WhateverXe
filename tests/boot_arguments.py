@@ -12,7 +12,7 @@ provider = (root / 'AppleIntelTGLCompat/AppleIntelTGLCompat.cpp').read_text()
 start = (root / 'WhateverXe/kern_start.cpp').read_text()
 assert 'PE_parse_boot_arg' not in provider and 'checkKernelArgument' not in provider
 # Guard the public namespace across every reader, including plugin arrays.
-external = {'-igfxdvmt', 'gfxrst', '-allow3d', '-disablegfxfirmware'}
+external = {'-v', '-igfxdvmt', 'gfxrst', '-allow3d', '-disablegfxfirmware'}
 used = set()
 for directory in ['WhateverXe', 'AppleIntelTGLCompat']:
     for path in (root / directory).iterdir():
@@ -23,7 +23,8 @@ for array, expected in [('Off', '-wexoff'), ('Debug', '-wexdbg'), ('Beta', '-wex
     assert re.findall(r'"([^"]+)"', body) == [expected]
     used.add(expected)
 assert external <= used
-assert all(name.startswith('-wex') or name in external for name in used), used
+g15_values = {'wexblmin', 'wexblmax', 'wexg15psr', 'wexg15unstick'}
+assert all(name.startswith('-wex') or name in external or name in g15_values for name in used), used
 assert not (root / 'WhateverXe/kern_boot_args.hpp').exists()
 # Keep the complete diagnostic namespace regression independent of user docs.
 names = json.loads((root / 'tests/fixtures/boot_argument_names.json').read_text())
@@ -54,6 +55,7 @@ fixture = r'''
 #include <initializer_list>
 #include "kern_xelp_platform.hpp"
 #include "kern_xelp_os.hpp"
+#include "kern_rpls_memory.hpp"
 static const char *qualified = "Darwin Kernel Version 20.6.0: Thu Jul  6 22:12:47 PDT 2023; root:xnu-7195.141.49.702.12~1/RELEASE_X86_64";
 static const char *version = qualified;
 static std::set<std::string> args;
@@ -64,6 +66,7 @@ static bool display13Offline;
 static int kextIntelTGLFb, kextAppleIntelTGLCompat, kextIntelTGL;
 static struct { void onKextLoadForce(int *) {} } lilu;
 struct XE {
+ bool rplsMemoryAdmitted=false,rplsMemoryRequested=false;
  XELP::Profile xeProfile;
  bool tglGT2Detected=false,tglGT2Ready=false;
  bool adlnRequested=false, adlnDetected=false, adlnKernelReady=false, adlnNativeRequested=false, adlsDisplaySelected=false, display12SmallGTDetected=false;

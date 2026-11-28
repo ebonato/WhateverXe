@@ -30,6 +30,7 @@ code=r'''
 #include "kern_alderlake_n.hpp"
 #include "kern_xelp_platform.hpp"
 #include "kern_xelp_os.hpp"
+#include "kern_rpls_memory.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -57,6 +58,7 @@ struct XE {
  bool adlsDisplaySelected=false,adlsDisplayHooksReady=true,adlsBootConsumersFailed=false;
  bool adlnDetected=false,tglAcceleratorRequested=true,tglAcceleratorReady=false;
  XELP::GTResources tglGT2Resources,display12SmallGT;
+ bool rplsMemoryAdmitted=false,rplsMemoryRequested=false;
  XELP::Profile xeProfile;
  bool tglRequested=false,tglInactivePorts=false,tglPG1Poll=false,tglClockOrderRequested=false;
  bool tglTrainingLeaseRequested=false,tglProgramEnabled=false,adlnRequested=false,adlnKernelReady=false;
@@ -67,6 +69,7 @@ struct XE {
  OPERANDS
  uintptr_t orgTGLAcceleratorProbe=reinterpret_cast<uintptr_t>(&nativeProbe);
  void qualify(AlderLakeN::GTReadout gt,uint32_t edram){QUALIFICATION}
+ RPLSMemory::Receipt rplsMemoryReceipt;
  void report(){RESOURCES AGGREGATE}
  static IOService *wrapTGLAcceleratorProbe(IOService*,IOService*,SInt32*);
  static bool startResourceGate(){START_GUARD return true;}
@@ -89,7 +92,7 @@ const Capacity inputs[]={
  {true,{1,0x01,0,0xf0,0xe00fa},1,16,4}
 };
 int main(){IOPCIDevice pci;IOService accelerator;SInt32 score=0;
- for(const auto &input:inputs)for(unsigned failure=0;failure<9;++failure){
+ for(const auto &input:inputs)for(unsigned failure=0;failure<10;++failure){
   XE xe;XE::callbackXE=&xe;
   xe.selectProfile(XELP::identify(((input.small?0x9a60U:0x9a49U)<<16)|0x8086,1));
   assert(xe.tglGT2Detected==!input.small && xe.display12SmallGTDetected==input.small);
@@ -110,10 +113,11 @@ int main(){IOPCIDevice pci;IOService accelerator;SInt32 score=0;
      capacity.nativeSubslices==2*input.dss && capacity.l3Banks==input.banks && capacity.urbKiB==64*input.banks);
   if(failure==6)xe.surfaceABIReady=false;
   if(failure==8)xe.videoRoutingReady=false;
+  if(failure==9)xe.rplsMemoryRequested=true; // Missing receipt must prevent admission.
   selected=failure!=7;nativeCalls=0;xe.report();
   // Admission reporting must include pre-probe resource rejection. This
   // caught the misleading Ready=true report independently of decoder tests.
-  assert(xe.tglAcceleratorReady==(capacityReady && failure!=6 && failure!=8));
+  assert(xe.tglAcceleratorReady==(capacityReady && failure!=6 && failure!=8 && failure!=9));
   const auto result=XE::wrapTGLAcceleratorProbe(&accelerator,&pci,&score);
   assert((result==&accelerator)==(failure==0));
   assert(nativeCalls==(failure==0?1U:0U));

@@ -8,6 +8,7 @@ f=re.search(r'void XE::selectProfile\(.*?\n\}',s,re.S).group()
 code=r'''
 #include "kern_xelp_platform.hpp"
 #include "kern_xelp_os.hpp"
+#include "kern_rpls_memory.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -18,6 +19,7 @@ bool checkKernelArgument(const char *s){return (noaccel && !strcmp(s,"-wex-noacc
 int kextIntelTGL,kextIntelTGLFb;
 bool adlnNativeRCSProfileRequested=false,display13TraceEnabled=false,display13Offline=false;
 struct XE {
+ bool rplsMemoryAdmitted=false,rplsMemoryRequested=false;
  XELP::Profile xeProfile;
  bool tglGT2Detected=false,tglGT2Ready=false;
  bool display12SmallGTDetected=false,adlsDisplaySelected=false;

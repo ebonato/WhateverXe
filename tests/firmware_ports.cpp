@@ -97,7 +97,20 @@ int main(int argc,char **argv){
  for(auto p:{Port{0x60d6,1,2},Port{0x78c6,10,1},Port{0x60d2,1,2,0,4},Port{0x60d2,1,2,0,2},Port{0x60d2,1,2,0,0,1}}){
   auto b=table({p});auto q=parse(b.data(),b.size(),Family::TigerLake);assert(q.valid()&&!q.hdmi(3).hdmi);
  }
- auto dup=table({{0x60d2,1,2},{0x60d2,7,2}});assert(parse(dup.data(),dup.size(),Family::TigerLake).status==Status::Conflict);
+ auto dup=table({{0x60d2,1,2},{0x60d2,7,2}});
+ auto sharedExternal=parse(dup.data(),dup.size(),Family::TigerLake);
+ assert(sharedExternal.valid() && sharedExternal.port[1].dvo==1 && (sharedExternal.ambiguous&2) && !sharedExternal.unmapped);
+
+ // RPL-HX DVO 8: keep the first externally wired child and its DDC pin.
+ auto g15=table({{0x68c6,8,3},{0x60d6,8,2}});
+ auto external=parse(g15.data(),g15.size(),Family::RaptorLakeS);
+ assert(external.valid() && external.present==0x10 && external.ambiguous==0x10 && !external.unmapped);
+ assert(external.port[4].type==0x68c6 && external.port[4].ddc==3);
+
+ // A competing eDP child must still reject the table in either order.
+ const Port internal={0x78c6,8,3}, other={0x60d6,8,2};
+ for(auto conflict:{table({internal,other}),table({other,internal})})
+  assert(parse(conflict.data(),conflict.size(),Family::RaptorLakeS).status==Status::Conflict);
  for(size_t len=0;len<bytes.size();++len)assert(!parse(bytes.data(),len,Family::TigerLake).valid());
  // An otherwise valid firmware table can carry a stale checksum. Do not
  // lose its actual connector wiring or silently normalize the source data.
@@ -110,8 +123,8 @@ int main(int argc,char **argv){
  assert(parse(broken.data(),broken.size(),Family::TigerLake).status==Status::Header);
  broken=bad;broken[77]=1;
  assert(parse(broken.data(),broken.size(),Family::TigerLake).status==Status::Children);
- broken=dup;broken[26]^=0x5a;
- assert(parse(broken.data(),broken.size(),Family::TigerLake).status==Status::Conflict);
+ broken=table({internal,other});broken[26]^=0x5a;
+ assert(parse(broken.data(),broken.size(),Family::RaptorLakeS).status==Status::Conflict);
  for(unsigned off:{22u,24u,28u,66u,68u,71u,77u}){auto b=bytes;b[off]=0xff;b[off+1]=0xff;checksum(b);assert(!parse(b.data(),b.size(),Family::TigerLake).valid());}
  for(unsigned version:{215u,257u}){auto b=bytes;w16(b,64,version);checksum(b);assert(parse(b.data(),b.size(),Family::TigerLake).status==Status::Version);}
  auto empty=table({});assert(parse(empty.data(),empty.size(),Family::TigerLake).valid());
