@@ -1,5 +1,7 @@
 # WhateverXe
 
+このフォークは b00t0x の 0.8.6 と Rush の Dell G15 向け変更を統合し、i7-13650HX（Intel UHD A78B）での Metal アクセラレーションを検証するためのものです。i7 実機での検証はまだ完了していません。[目的と統合元のリビジョン（ポルトガル語）](docs/g15-i7.md)
+
 [English](README.md)
 
 WhateverXeは、WhateverGreenを基に開発した、一部のIntel Xe-LP内蔵GPU向けにAppleのグラフィックスドライバーを適応させるLiluプラグインです。

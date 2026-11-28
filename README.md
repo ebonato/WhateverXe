@@ -1,5 +1,7 @@
 # WhateverXe
 
+This fork integrates b00t0x’s 0.8.6 with Rush’s Dell G15 changes to investigate Metal acceleration on the i7-13650HX (Intel UHD A78B). Hardware validation on the i7 is pending. [Fork scope and source revisions (Português)](docs/g15-i7.md)
+
 [日本語](README_ja.md)
 
 WhateverXe is a Lilu plugin, derived from WhateverGreen, that adapts Apple graphics drivers for selected Intel Xe-LP integrated GPUs.
