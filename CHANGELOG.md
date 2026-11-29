@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.6-g15.1
+
+Primeira revisão do fork ebonato para investigar aceleração Metal no Dell G15 5530 com i7-13650HX, Intel UHD 8086:A78B rev. 04 e BIOS 1.37.0 em modo híbrido. Os pacotes DEBUG e RELEASE identificam o kext como 0.8.6. Use com WhateverXe Graphics 0.4.5 no Tahoe.
+
+### Diferenças em relação à 0.8.6 oficial
+
+- Integra a base de b00t0x (`30f6604`) com a revisão `9a61ab0` de g15-deep-idle de Rodrigo Rangel (Rush). Para descritores externos divergentes da VBT na mesma porta, o parser preserva o primeiro e marca a porta como ambígua. Uma disputa pelo painel eDP ainda resulta em `Conflict`.
+- A admissão do acelerador exige que o roteamento de vídeo esteja pronto e, quando solicitado, que o ajuste de memória RPL-S/HX tenha sido aplicado.
+- Na A78B rev. 04 com painel e controlador identificados, a inicialização pode usar o período de PWM do hardware quando a captura de brilho falha. O teste de regressão cobre a delegação nativa e a rejeição de um controlador incorreto.
+- A suíte cobre a conclusão de um elemento da fila da GPU quando o mesmo contexto permanece ativo e a rejeição de eventos reservados. As tabelas constantes do instalador de clock ADL-S ficam fora da pilha do kernel.
+
+### Validação e pacotes
+
+Na revisão `d8c27b7`, a CI macOS Intel aprovou 223 testes, compilou DEBUG e RELEASE e gerou os dois ZIPs e o arquivo `SHA256SUMS`. No teste físico do i7, a build DEBUG iniciou o acelerador Intel, mas o login ficou sem imagem com e sem o adaptador USB-C ligado ao monitor. Metal e o uso simultâneo das três telas continuam sem confirmação. [Execução da CI](https://github.com/ebonato/WhateverXe/actions/runs/46191004446) · [Perfil do Dell e resultados](https://github.com/ebonato/Dell-G15-5530-Hackintosh)
+
 ## 0.8.6
 
 Use with WhateverXe Graphics 0.4.5.
